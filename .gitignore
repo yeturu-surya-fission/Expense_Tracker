@@ -8,3 +8,4 @@ secrets/
 *.pem
 node_modules/
 .ruff_cache/
+evals/results/
