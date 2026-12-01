@@ -12,6 +12,8 @@ services:
       POSTGRES_DB: expense_mcp
     # a NEW volume: older volumes (pgdata from the cash/bank version, pgdata_expense from the monolith) are left untouched
     volumes: [pgdata_mcp:/var/lib/postgresql/data]
+    # published so `pytest` on the host can reach the scratch test database; not 5432, which a local Postgres often owns
+    ports: ["${MCP_DB_PORT:-15432}:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U expense -d expense_mcp"]
       interval: 3s
@@ -24,6 +26,7 @@ services:
       POSTGRES_PASSWORD: ${BOT_DB_PASSWORD:-expense}
       POSTGRES_DB: expense_bot
     volumes: [pgdata_bot:/var/lib/postgresql/data]
+    ports: ["${BOT_DB_PORT:-15433}:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U expense -d expense_bot"]
       interval: 3s
@@ -36,6 +39,7 @@ services:
       POSTGRES_PASSWORD: ${FINANCE_DB_PASSWORD:-expense}
       POSTGRES_DB: expense_finance
     volumes: [pgdata_finance:/var/lib/postgresql/data]
+    ports: ["${FINANCE_DB_PORT:-15434}:5432"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U expense -d expense_finance"]
       interval: 3s
