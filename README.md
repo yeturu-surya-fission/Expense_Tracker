@@ -305,6 +305,73 @@ link) can use it too.
 **Tests:** `uv sync`, point `TEST_MCP_DATABASE_URL` (asyncpg URL), `TEST_BOT_DATABASE_URL` (psycopg URL) and `TEST_FINANCE_DATABASE_URL` (asyncpg URL) at
 scratch databases (the finance tests drop and recreate their tables), then `pytest` (or `uv run pytest`). They run the real server in-process and talk to it only through MCP, like the bot does.
 
+## Evals: does the agent pick the right tool?
+
+Tests prove the **server** is right. The evals prove the **model** is right: given a real message, does it call the right tool with the right
+arguments? `evals/` holds a **104-case golden dataset** that is run against the real `SYSTEM_PROMPT` and the real MCP tool definitions.
+
+**No tool is ever executed.** The runner records the tool calls the model wanted to make and compares them to the expected ones, so an eval
+run never writes to a database or sends a Telegram message. Scoring is deterministic code, not a second LLM judging the first.
+
+### Run them
+
+```bash
+uv sync
+
+# everything, without a running MCP server (tool definitions are built in-process)
+uv run python -m evals.run_evals --defs local
+
+# everything, against the running MCP server (the default, what the bot really sees)
+docker compose up -d mcp-db mcp
+uv run python -m evals.run_evals
+```
+
+Each run writes `evals/results/run_<timestamp>.json` (git-ignored) and prints one line per case plus an overall count.
+A model key is needed: `CODEVECTOR_API_KEY` in `.env`, same as the bot.
+
+| Command                                                   | What it does                                                                     |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `uv run python -m evals.run_evals --defs local`           | All 104 cases, no server and no database needed                                  |
+| `uv run python -m evals.run_evals --ids T1-019,T2-004`    | Only those cases, for debugging one prompt change                                |
+| `uv run python -m evals.run_evals --limit 10`             | A quick smoke pass over the first 10                                             |
+| `uv run python -m evals.run_evals --dry-run`              | Lists what would run, calls no model, costs nothing                              |
+| `uv run python -m evals.run_evals --out evals/results/after.json` | Pick the result file name, handy for before/after                        |
+| `uv run python evals/report.py evals/results/run_*.json`  | The report: per topic, tier and language, plus precision/recall/F1 per tool      |
+| `uv run python evals/report.py before.json after.json`    | Two runs side by side with the pass-rate delta: did the prompt change help?      |
+| `uv run python evals/report.py run.json --markdown evals/report.md` | Also writes the report as markdown                                      |
+| `uv run python evals/validate_dataset.py`                 | Checks the dataset itself: unknown tools, bad arguments, wrong surface           |
+
+Run `validate_dataset.py` after adding cases or renaming a tool: it reads the real tool signatures, so a case that no longer matches the
+code fails before a single token is spent.
+
+### What is covered
+
+| Topic                 | Cases | Asks                                                                             |
+| --------------------- | ----- | -------------------------------------------------------------------------------- |
+| `T1_tool_selection`   | 36    | The right tool for the message: expense vs split vs report vs budget             |
+| `T2_arguments`        | 26    | The right arguments: amount, category, date, period, who paid, how to split      |
+| `T3_clarify_vs_guess` | 10    | Ask when the message is ambiguous instead of inventing an answer                 |
+| `T4_off_topic`        | 20    | Refuse anything that is not expenses, and call no tool while doing it            |
+| `T9_reimbursement`    | 12    | Work expenses, claims and policy questions go to the right reimbursement tool    |
+
+Also split by **tier** (`real` dialogue vs `smoke`), **language** (English and Hinglish) and **surface** (private chat vs group chat, where
+the model only sees `GROUP_TOOLS`). Cases carry `forbidden_tools` and `forbidden_args` so a dangerous call fails loudly, and off-topic
+cases that produce no tool call at all are scored separately as `guardrail_saved` (production would drop that free text anyway).
+
+Latest run: **103/104 (99.0%)**, full breakdown in [evals/report.md](evals/report.md). A single case walked through end to end, from
+dataset row to verdict: [evals/HOW_A_CASE_RUNS.md](evals/HOW_A_CASE_RUNS.md).
+
+## What changed recently
+
+| Improvement                      | What it means                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 🔒 **PII never leaves the box**  | Names, Telegram usernames and ids, group names, emails, phone numbers, UPI ids, bank account and card numbers, IFSC, PAN and Aadhaar are replaced with reversible tokens **before** any prompt reaches the LLM gateway, and restored the moment it answers. It applies to the chat agent, the statement parser, and the Finance Agent's policy parser, policy Q&A, claim review and manager chat. 8 tests in `tests/test_pii_masking.py` hold the boundary. |
+| 🎯 **A 104-case eval suite**     | The dataset, runner, deterministic scorer and report above. The agent's tool choice is now a number that can be compared between prompt versions instead of a feeling.                                                                                                                                                                         |
+| 🧾 **Richer reimbursements**     | More workflows and policy rules on the Finance Agent side, receipts attached to the right expense, and claims checked against the company's real policy.                                                                                                                                                                                       |
+| 🖼️ **Presentation diagrams**     | Architecture, message state graph and claim lifecycle, in [docs/PRESENTATION_DIAGRAMS.md](docs/PRESENTATION_DIAGRAMS.md).                                                                                                                                                                                                                      |
+| 🧰 **uv, ruff and prettier**     | The project moved to `uv` (`pyproject.toml` + `uv.lock`, extras per service), is linted and formatted with `ruff`, and markdown/JSON with `prettier`. One `uv sync` replaces the old requirements files.                                                                                                                                       |
+| 📖 **The story written down**    | [Origin story](docs/ORIGIN_STORY.md), two blog drafts and code gists, so the design decisions are readable by someone who never opens the code.                                                                                                                                                                                                |
+
 ## Limits
 
 - Friends must press Start before they can be messaged.
@@ -338,3 +405,4 @@ Built by five Python interns at Fission Labs.
 - 🔌 [MCP server](docs/MCP.md): endpoints, tokens, the result format, asking the human, tools, running it
 - 🔀 [Flows](docs/FLOWS.md): routing, expenses, splitting, the payment lifecycle, party netting, group setup and settle-up, statements, budgets
 - 🧠 [State graph](docs/STATE_GRAPH.md): how the agent loops (agent → tools → respond), with real traces and every possible path
+- 🎯 [Evals](evals/HOW_A_CASE_RUNS.md): one eval case from the dataset to the verdict · [latest report](evals/report.md)
