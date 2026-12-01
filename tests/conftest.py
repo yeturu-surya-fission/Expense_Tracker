@@ -1,11 +1,40 @@
 import asyncio
 import os
 import sys
+from pathlib import Path
 
 if (
     sys.platform == "win32"
 ):  # psycopg async (the bot's checkpointer) cannot run on the default Proactor loop
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
+
+def _load_test_database_urls() -> None:
+    """Read TEST_*_DATABASE_URL from .env so `pytest` needs no shell setup.
+
+    Only these three keys are taken, and a real environment variable always wins,
+    so CI stays in control. Everything else in .env is ignored on purpose: the
+    tests must not pick up the developer's own database or secrets.
+    """
+    env_file = Path(__file__).resolve().parent.parent / ".env"
+    if not env_file.exists():
+        return
+    wanted = {
+        "TEST_MCP_DATABASE_URL",
+        "TEST_BOT_DATABASE_URL",
+        "TEST_FINANCE_DATABASE_URL",
+    }
+    for line in env_file.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip("\"'")
+        if key in wanted and value:
+            os.environ.setdefault(key, value)
+
+
+_load_test_database_urls()
 
 # The MCP server reads its settings when imported, so the test configuration is set first.
 os.environ["MCP_DATABASE_URL"] = os.environ.get(

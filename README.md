@@ -302,8 +302,30 @@ a database driver).
 `ALLOWED_TELEGRAM_IDS` (enforced by the MCP server) limits who can start using the bot; anyone you add as a friend (or who opens your invite
 link) can use it too.
 
-**Tests:** `uv sync`, point `TEST_MCP_DATABASE_URL` (asyncpg URL), `TEST_BOT_DATABASE_URL` (psycopg URL) and `TEST_FINANCE_DATABASE_URL` (asyncpg URL) at
-scratch databases (the finance tests drop and recreate their tables), then `pytest` (or `uv run pytest`). They run the real server in-process and talk to it only through MCP, like the bot does.
+**Tests:** they run the real server in-process and talk to it only through MCP, like the bot does. They need three **scratch** Postgres
+databases (the finance tests drop and recreate their tables, so never point them at your real data). The compose databases are the easy way:
+
+1. Start the databases. They are published on the host at `15432` (mcp), `15433` (bot) and `15434` (finance), not `5432`, so they don't clash
+   with a Postgres you already run. Change a port with `MCP_DB_PORT`, `BOT_DB_PORT` or `FINANCE_DB_PORT`.
+   ```bash
+   docker compose up -d mcp-db bot-db finance-db
+   ```
+2. Create one scratch database in each (once):
+   ```bash
+   docker compose exec -T mcp-db     psql -U expense -d expense_mcp     -c "CREATE DATABASE expense_mcp_test;"
+   docker compose exec -T bot-db     psql -U expense -d expense_bot     -c "CREATE DATABASE expense_bot_test;"
+   docker compose exec -T finance-db psql -U expense -d expense_finance -c "CREATE DATABASE expense_finance_test;"
+   ```
+3. Add these to `.env` (`TEST_BOT_DATABASE_URL` is a psycopg URL, the other two are asyncpg):
+   ```
+   TEST_MCP_DATABASE_URL=postgresql+asyncpg://expense:expense@localhost:15432/expense_mcp_test
+   TEST_BOT_DATABASE_URL=postgresql://expense:expense@localhost:15433/expense_bot_test
+   TEST_FINANCE_DATABASE_URL=postgresql+asyncpg://expense:expense@localhost:15434/expense_finance_test
+   ```
+4. `uv sync`, then `uv run pytest`. `tests/conftest.py` reads only those three keys from `.env`; a real environment variable wins, so CI can set its own.
+
+If you changed `MCP_DB_PASSWORD`, `BOT_DB_PASSWORD` or `FINANCE_DB_PASSWORD`, use that password instead of `expense`. Without these variables the
+tests fall back to `localhost:5432`, which is usually a different Postgres, and nearly every test fails with `password authentication failed`.
 
 ## Evals: does the agent pick the right tool?
 
