@@ -1,4 +1,4 @@
-# Expense Tracker: chat-based expenses and bill splitting on Telegram
+# Expense Tracker: chat-based expenses, bill splitting, and reimbursement claims on Telegram
 
 Tell the bot what you spent, in plain words. It keeps your expenses, warns you about budgets, and splits bills with
 friends and trip groups, Splitwise style, all inside Telegram.
@@ -139,61 +139,13 @@ adds the bot to some other group, it leaves. Group members cannot add the bot to
 
 ## Architecture
 
-## System architecture
+### Overview architecture
 
-```mermaid
-%%{init: {"theme":"base","themeVariables":{"fontFamily":"Segoe UI, Helvetica, Arial","fontSize":"16px","primaryColor":"#f1f5f9","primaryBorderColor":"#475569","lineColor":"#334155"}}}%%
-flowchart LR
-    subgraph TG["Telegram"]
-        direction TB
-        PC["Private chats"]
-        GC["Group chats"]
-        MB["Manager bot"]
-    end
-    subgraph BOT["Telegram bot (app/)"]
-        direction TB
-        BL["Bot layer<br/>handlers, buttons, PDF upload"]
-        RU["Runner<br/>pause and resume"]
-        AG["LangGraph agent<br/>agent, tools, respond"]
-        MC["MCP client<br/>short-lived token + HTTP"]
-        BL --> RU --> AG --> MC
-    end
-    subgraph MCP["MCP server (mcp_server/)"]
-        direction TB
-        AU["Auth<br/>RS256 JWT, rate limit, audit"]
-        TL["Tools<br/>scope + context gate"]
-        DM["Domain, no LLM<br/>expenses, budgets, splits, debts"]
-        OB["Outbox, reminders,<br/>A2A client"]
-        AU --> TL --> DM --> OB
-    end
-    subgraph FIN["Finance Agent (finance_agent/)"]
-        direction TB
-        A2["A2A server<br/>agent card, skills"]
-        PO["Policy parser + QA"]
-        EN["Policy engine<br/>exact decimals"]
-        A2 --> PO --> EN
-    end
-    LLM["CodeVector LLM gateway"]
-    D1[("Postgres<br/>agent memory")]
-    D2[("Postgres<br/>expense data")]
-    D3[("Postgres<br/>policy + claims")]
-    PC & GC <--> BL
-    MB <--> A2
-    MC ==>|"HTTP + Bearer"| AU
-    OB ==>|"A2A + signed token"| A2
-    A2 -.->|"HMAC webhook"| OB
-    AG --> LLM
-    PO --> LLM
-    AG --> D1
-    DM --> D2
-    EN --> D3
-    classDef bot fill:#f1f5f9,stroke:#475569,color:#0f172a
-    classDef mcp fill:#ecfdf5,stroke:#0f766e,color:#0f172a
-    classDef fin fill:#fef3c7,stroke:#b45309,color:#0f172a
-    class BL,RU,AG,MC bot
-    class AU,TL,DM,OB mcp
-    class A2,PO,EN fin
-```
+![Overview architecture](assets/img/architecture-overview.png)
+
+### Detailed system architecture
+
+![Detailed system architecture](assets/img/architecture-detailed.png)
 
 ### Reimbursement claim journey (A2A)
 
@@ -224,27 +176,6 @@ owns Telegram and the AI, and can reach expense data **only** through MCP reques
 
 A **third, separate service, the Finance Agent** (`finance_agent/`), plays a company's finance team for work reimbursements. The MCP server talks to it
 over **A2A**; the two share no code and no database (a test enforces it). How it works: [docs/REIMBURSEMENT.md](docs/REIMBURSEMENT.md).
-
-```mermaid
-flowchart LR
-    U["👤 Telegram<br/>private chat or group"] <--> BOT
-    subgraph BOTSVC["Telegram bot (app/)"]
-        BOT["Handlers · buttons"] -->|"free text"| AG["LangGraph agent<br/>agent → tools → respond"]
-        AG --> LLM["☁️ CodeVector gateway<br/>(OpenAI-compatible)"]
-        BOT -->|"buttons, /commands, PDF"| CLI
-        AG --> CLI["MCP client<br/>tokens + HTTP"]
-        OUT["Outbox deliverer"]
-    end
-    subgraph MCPSVC["MCP server (mcp_server/)"]
-        AUTH["JWT auth"] --> TOOLS["Tools"] --> DOM["Domain<br/>expenses · budgets · splits<br/>groups · debts · reports"]
-        DOM --> OBX["Outbox + reminders"]
-    end
-    CLI ==>|"HTTP + Bearer token on every request"| AUTH
-    OUT ==> TOOLS
-    OUT --> U
-    DOM --> DB1[("Postgres<br/>expense data")]
-    AG --> DB2[("Postgres<br/>agent memory")]
-```
 
 | Folder                          | Role                                                                                                                                                                                                                                                     |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
